@@ -2,8 +2,10 @@ import { useState, type FormEvent } from "react";
 import { api, ApiError } from "./lib/api";
 import CommandCenter from "./pages/CommandCenter";
 import ApprovalCenter from "./pages/ApprovalCenter";
+import ActivityPage from "./pages/ActivityPage";
+import PolicyPage from "./pages/PolicyPage";
 
-type Tab = "command" | "approvals";
+type Tab = "command" | "approvals" | "activity" | "policy";
 
 export default function App() {
   const [token, setToken] = useState<string | null>(null);
@@ -82,6 +84,12 @@ export default function App() {
             <TabButton active={tab === "approvals"} onClick={() => setTab("approvals")}>
               Approvals
             </TabButton>
+            <TabButton active={tab === "activity"} onClick={() => setTab("activity")}>
+              Activity
+            </TabButton>
+            <TabButton active={tab === "policy"} onClick={() => setTab("policy")}>
+              Policy
+            </TabButton>
           </nav>
         </div>
         <button onClick={() => signOut()} className="text-sm text-zinc-400 hover:text-zinc-200">
@@ -90,11 +98,10 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-5xl p-6">
-        {tab === "command" ? (
-          <CommandCenter token={token} onUnauthorized={handleExpired} />
-        ) : (
-          <ApprovalCenter token={token} onUnauthorized={handleExpired} />
-        )}
+        {tab === "command" && <CommandCenter token={token} onUnauthorized={handleExpired} />}
+        {tab === "approvals" && <ApprovalCenter token={token} onUnauthorized={handleExpired} />}
+        {tab === "activity" && <ActivityPage token={token} onUnauthorized={handleExpired} />}
+        {tab === "policy" && <PolicyPage token={token} onUnauthorized={handleExpired} />}
       </main>
     </div>
   );

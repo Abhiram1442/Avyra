@@ -24,6 +24,20 @@ export interface ActivityEntry {
   request_id: string | null;
 }
 
+export interface PolicyRule {
+  id: string;
+  tier: "hard_deny" | "mandatory_ask" | "allow";
+  action: string;
+  match: Record<string, unknown>;
+  decision: Decision;
+  reason: string;
+}
+
+export interface PolicyDocument {
+  version: number;
+  rules: PolicyRule[];
+}
+
 export class ApiError extends Error {
   status: number;
 
@@ -60,5 +74,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ outcome }),
     }),
-  activity: (token: string) => request<ActivityEntry[]>(token, "/activity?limit=50"),
+  activity: (token: string, kind?: string) =>
+    request<ActivityEntry[]>(token, kind ? `/activity?limit=100&kind=${kind}` : "/activity?limit=100"),
+  policy: (token: string) => request<PolicyDocument>(token, "/policy"),
 };

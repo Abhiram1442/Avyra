@@ -183,6 +183,23 @@ def create_app(db_path: Path | None = None, token: str | None = None,
             for row in rows
         ]
 
+    @app.get("/api/v1/policy", dependencies=[Depends(require_token)])
+    def get_policy():
+        return {
+            "version": policy.version,
+            "rules": [
+                {
+                    "id": rule.id,
+                    "tier": rule.tier,
+                    "action": rule.action,
+                    "match": rule.match,
+                    "decision": rule.decision,
+                    "reason": rule.reason,
+                }
+                for rule in policy.rules
+            ],
+        }
+
     @app.get("/api/v1/system/status", dependencies=[Depends(require_token)])
     def system_status(session: Session = Depends(get_session)):
         return {"paused": is_paused(session)}

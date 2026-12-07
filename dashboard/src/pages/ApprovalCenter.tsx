@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { type Approval as ApprovalItem } from "../lib/api";
 import { api, ApiError, type Approval } from "../lib/api";
 import { formatTime } from "../lib/format";
 
@@ -19,6 +20,7 @@ export default function ApprovalCenter({ token, onUnauthorized }: Props) {
   const [recent, setRecent] = useState<Approval[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Approval | null>(null);
 
   function handleError(err: unknown) {
     if (err instanceof ApiError && err.status === 401) onUnauthorized();
@@ -65,6 +67,7 @@ export default function ApprovalCenter({ token, onUnauthorized }: Props) {
 
   return (
     <div className="space-y-8">
+      {selected && <DetailPanel item={selected} onClose={() => setSelected(null)} />}
       {error && <p className="text-sm text-red-400">{error}</p>}
 
       <section>
@@ -79,7 +82,7 @@ export default function ApprovalCenter({ token, onUnauthorized }: Props) {
         ) : (
           <ul className="space-y-3">
             {pending.map((item) => (
-              <li key={item.id} className="rounded-xl border border-amber-400/20 bg-white/[0.02] p-4">
+              <li key={item.id} onClick={() => setSelected(item)} className="cursor-pointer rounded-xl border border-amber-400/20 bg-white/[0.02] p-4 hover:bg-white/[0.04]">
                 <div className="flex items-start justify-between gap-4">
                   <div className="min-w-0 space-y-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400">
@@ -95,14 +98,14 @@ export default function ApprovalCenter({ token, onUnauthorized }: Props) {
                   </div>
                   <div className="flex shrink-0 gap-2">
                     <button
-                      onClick={() => decide(item.id, "rejected")}
+                      onClick={(event) => { event.stopPropagation(); decide(item.id, "rejected"); }}
                       disabled={busyId === item.id}
                       className="rounded-md border border-red-400/30 px-3 py-1.5 text-sm text-red-300 hover:bg-red-400/10 disabled:opacity-40"
                     >
                       Reject
                     </button>
                     <button
-                      onClick={() => decide(item.id, "approved")}
+                      onClick={(event) => { event.stopPropagation(); decide(item.id, "approved"); }}
                       disabled={busyId === item.id}
                       className="rounded-md bg-emerald-400/90 px-3 py-1.5 text-sm font-medium text-black disabled:opacity-40"
                     >
@@ -125,7 +128,7 @@ export default function ApprovalCenter({ token, onUnauthorized }: Props) {
             <li className="p-4 text-sm text-zinc-500">Nothing decided yet.</li>
           )}
           {recent.map((item) => (
-            <li key={item.id} className="flex items-center gap-4 p-3 text-sm">
+            <li key={item.id} onClick={() => setSelected(item)} className="flex cursor-pointer items-center gap-4 p-3 text-sm hover:bg-white/[0.03]">
               <span className="w-44 shrink-0 text-zinc-500">{formatTime(item.created_at)}</span>
               <span
                 className={`w-40 shrink-0 ${
@@ -141,6 +144,35 @@ export default function ApprovalCenter({ token, onUnauthorized }: Props) {
           ))}
         </ul>
       </section>
+    </div>
+  );
+}
+
+function DetailPanel({ item, onClose }: { item: Approval; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-10 flex items-start justify-center bg-black/60 p-6" onClick={onClose}>
+      <div
+        className="mt-16 w-full max-w-2xl space-y-4 rounded-xl border border-white/10 bg-[#0b0d10] p-6"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold">Request detail</h3>
+          <button onClick={onClose} className="text-sm text-zinc-400 hover:text-zinc-200">Close</button>
+        </div>
+        <dl className="grid grid-cols-[9rem_1fr] gap-y-2 text-sm">
+          <dt className="text-zinc-500">Request ID</dt><dd className="font-mono break-all">{item.id}</dd>
+          <dt className="text-zinc-500">Tool</dt><dd>{item.tool_name}</dd>
+          <dt className="text-zinc-500">Action</dt><dd className="font-mono break-all">{item.summary}</dd>
+          <dt className="text-zinc-500">Workspace</dt><dd className="font-mono break-all">{item.workspace}</dd>
+          <dt className="text-zinc-500">Session</dt><dd className="font-mono">{item.session_id}</dd>
+          <dt className="text-zinc-500">Policy decision</dt><dd>{item.decision}</dd>
+          <dt className="text-zinc-500">Matched rule</dt><dd className="font-mono">{item.policy_id} (v{item.policy_version})</dd>
+          <dt className="text-zinc-500">Reason</dt><dd>{item.decision_reason}</dd>
+          <dt className="text-zinc-500">Final status</dt><dd>{STATUS_LABEL[item.status] ?? item.status}</dd>
+          <dt className="text-zinc-500">Received</dt><dd>{formatTime(item.created_at)}</dd>
+          <dt className="text-zinc-500">Resolved</dt><dd>{item.resolved_at ? formatTime(item.resolved_at) : "?"}</dd>
+        </dl>
+      </div>
     </div>
   );
 }
