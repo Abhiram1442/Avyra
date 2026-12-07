@@ -1,13 +1,16 @@
-"""AVYRA local API factory. Nothing here runs at import time except definitions."""
+"""AVYRA local API factory. Definitions only; nothing runs at import time."""
 
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.api.auth import load_or_create_token, tokens_match
-from backend.database.models import ApprovalRequest, SystemSetting
+from backend.database.models import ActivityLog, ApprovalDecision, ApprovalRequest, SystemSetting
 from backend.database.session import default_db_path, init_db, make_engine, session_factory
 from backend.engine.policy import load_policy
 from backend.engine.policy_engine import ActionRequest, evaluate
@@ -27,6 +30,15 @@ ACTION_BY_TOOL = {
 }
 
 
+class DecisionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    outcome: Literal["approved", "rejected"]
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
 def create_app(db_path: Path | None = None, token: str | None = None,
                policy_path: Path | None = None) -> FastAPI:
     engine = make_engine(db_path or default_db_path())
@@ -35,7 +47,7 @@ def create_app(db_path: Path | None = None, token: str | None = None,
     expected_token = token or load_or_create_token()
     policy = load_policy(policy_path or DEFAULT_POLICY_PATH)
 
-    app = FastAPI(title="AVYRA", version="0.1.0")
+    app = FastAPI(title="AVYRA", version="0.2.0")
 
     def get_session():
         session = make_session()
@@ -53,12 +65,42 @@ def create_app(db_path: Path | None = None, token: str | None = None,
         setting = session.get(SystemSetting, "paused")
         return setting is not None and setting.value == "true"
 
+    def set_paused(session: Session, value: bool) -> None:
+        text = "true" if value else "false"
+        setting = session.get(SystemSetting, "paused")
+        if setting is None:
+            session.add(SystemSetting(key="paused", value=text, updated_at=utcnow()))
+        else:
+            setting.value = text
+            setting.updated_at = utcnow()
+        log(session, "system", "Automation paused." if value else "Automation resumed.")
+        session.commit()
+
+    def log(session: Session, kind: str, message: str, request_id: str | None = None) -> None:
+        session.add(ActivityLog(kind=kind, message=redact(message)[:500], request_id=request_id))
+
+    def serialize(row: ApprovalRequest) -> dict:
+        return {
+            "id": row.id,
+            "agent": row.agent,
+            "session_id": row.session_id,
+            "tool_name": row.tool_name,
+            "workspace": row.workspace,
+            "summary": row.summary,
+            "decision": row.decision,
+            "decision_reason": row.decision_reason,
+            "policy_id": row.policy_id,
+            "policy_version": row.policy_version,
+            "status": row.status,
+            "created_at": row.created_at.isoformat(),
+            "resolved_at": row.resolved_at.isoformat() if row.resolved_at else None,
+        }
+
     @app.get("/api/v1/health")
     def health():
         return {"status": "ok"}
 
-    @app.post("/api/v1/events", response_model=DecisionOut,
-              dependencies=[Depends(require_token)])
+    @app.post("/api/v1/events", response_model=DecisionOut, dependencies=[Depends(require_token)])
     def receive_event(event: EventIn, session: Session = Depends(get_session)):
         if session.get(ApprovalRequest, event.request_id) is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
@@ -86,10 +128,74 @@ def create_app(db_path: Path | None = None, token: str | None = None,
             policy_version=decision.policy_version,
             decision_source=decision.source,
             status={"allow": "auto_allowed", "deny": "auto_denied", "ask": "pending"}[decision.decision],
-            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+            created_at=utcnow(),
         ))
+        session.flush()  # the request row must exist before the log row references it
+        log(session, "decision", f"{decision.decision}: {_summarize(request)} ({decision.policy_id})",
+            event.request_id)
         session.commit()
         return decision
+
+    @app.get("/api/v1/approvals", dependencies=[Depends(require_token)])
+    def list_approvals(state: str | None = Query(default=None, alias="status"),
+                       session: Session = Depends(get_session)):
+        query = select(ApprovalRequest).order_by(ApprovalRequest.created_at.desc()).limit(100)
+        if state is not None:
+            query = query.where(ApprovalRequest.status == state)
+        return [serialize(row) for row in session.scalars(query)]
+
+    @app.get("/api/v1/approvals/{request_id}", dependencies=[Depends(require_token)])
+    def get_approval(request_id: str, session: Session = Depends(get_session)):
+        row = session.get(ApprovalRequest, request_id)
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
+        return serialize(row)
+
+    @app.post("/api/v1/approvals/{request_id}/decision", dependencies=[Depends(require_token)])
+    def decide_approval(request_id: str, body: DecisionIn, session: Session = Depends(get_session)):
+        row = session.get(ApprovalRequest, request_id)
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
+        if row.status != "pending":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail="This request has already been resolved.")
+        now = utcnow()
+        session.add(ApprovalDecision(request_id=request_id, outcome=body.outcome,
+                                     actor="user", created_at=now))
+        row.status = body.outcome
+        row.resolved_at = now
+        log(session, "manual", f"You {body.outcome} this request.", request_id)
+        session.commit()
+        return serialize(row)
+
+    @app.get("/api/v1/activity", dependencies=[Depends(require_token)])
+    def list_activity(limit: int = Query(default=50, ge=1, le=200),
+                      session: Session = Depends(get_session)):
+        rows = session.scalars(select(ActivityLog).order_by(ActivityLog.id.desc()).limit(limit))
+        return [
+            {
+                "id": row.id,
+                "created_at": row.created_at.isoformat(),
+                "kind": row.kind,
+                "message": row.message,
+                "request_id": row.request_id,
+            }
+            for row in rows
+        ]
+
+    @app.get("/api/v1/system/status", dependencies=[Depends(require_token)])
+    def system_status(session: Session = Depends(get_session)):
+        return {"paused": is_paused(session)}
+
+    @app.post("/api/v1/system/pause", dependencies=[Depends(require_token)])
+    def pause(session: Session = Depends(get_session)):
+        set_paused(session, True)
+        return {"paused": True}
+
+    @app.post("/api/v1/system/resume", dependencies=[Depends(require_token)])
+    def resume(session: Session = Depends(get_session)):
+        set_paused(session, False)
+        return {"paused": False}
 
     return app
 
