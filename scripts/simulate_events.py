@@ -1,4 +1,4 @@
-"""Sends sample Claude Code-style events to a running AVYRA service and checks each decision.
+r"""Sends sample Claude Code-style events to a running AVYRA service and checks each decision.
 
 Usage:
     python scripts/simulate_events.py
