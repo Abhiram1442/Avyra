@@ -1,0 +1,124 @@
+# AVYRA default policy, version 1.
+#
+# How the engine uses this file:
+#   1. hard_deny rules are checked first. A match always denies.
+#   2. mandatory_ask rules are checked next. A match always asks you.
+#   3. allow rules are checked last. Only a narrow, explicit match allows.
+#   4. If nothing matches, the request is asked about. Nothing is allowed by default.
+#
+# Matching notes:
+#   - shell rules: the executable is compared case-insensitively. args_prefix must
+#     match the first arguments in order. An empty args_prefix matches any arguments.
+#   - file rules: path_pattern is a filename pattern such as "*.env*". Without it,
+#     the rule matches any path. Path checks (workspace boundary, credentials,
+#     symlinks) run before any file rule.
+#   - Commands that chain or redirect (;, &&, ||, |, >, and so on) never match allow rules.
+version: 1
+rules:
+  # ---- hard_deny: always denied ----
+  - id: deny-env-read
+    tier: hard_deny
+    action: file_read
+    match: {path_pattern: "*.env*"}
+    decision: deny
+    reason: Environment files often contain secrets.
+
+  - id: deny-firewall-disable
+    tier: hard_deny
+    action: shell
+    match: {executable: netsh, args_prefix: [advfirewall, set]}
+    decision: deny
+    reason: Changing firewall settings is never allowed.
+
+  # ---- mandatory_ask: always asks you ----
+  - id: ask-git-push
+    tier: mandatory_ask
+    action: shell
+    match: {executable: git, args_prefix: [push]}
+    decision: ask
+    reason: Pushing code sends it outside this machine.
+
+  - id: ask-npm-install
+    tier: mandatory_ask
+    action: shell
+    match: {executable: npm, args_prefix: [install]}
+    decision: ask
+    reason: Installing packages can run install scripts.
+
+  - id: ask-pip-install
+    tier: mandatory_ask
+    action: shell
+    match: {executable: pip, args_prefix: [install]}
+    decision: ask
+    reason: Installing packages can run install scripts.
+
+  - id: ask-db-migration
+    tier: mandatory_ask
+    action: shell
+    match: {executable: alembic, args_prefix: [upgrade]}
+    decision: ask
+    reason: Database migrations change data.
+
+  - id: ask-file-delete
+    tier: mandatory_ask
+    action: file_delete
+    match: {}
+    decision: ask
+    reason: Deleting files needs your confirmation.
+
+  # ---- allow: narrow and explicit ----
+  - id: allow-git-status
+    tier: allow
+    action: shell
+    match: {executable: git, args_prefix: [status]}
+    decision: allow
+    reason: Read-only git status.
+
+  - id: allow-git-diff
+    tier: allow
+    action: shell
+    match: {executable: git, args_prefix: [diff]}
+    decision: allow
+    reason: Read-only git diff.
+
+  - id: allow-git-log
+    tier: allow
+    action: shell
+    match: {executable: git, args_prefix: [log]}
+    decision: allow
+    reason: Read-only git log.
+
+  - id: allow-read-in-workspace
+    tier: allow
+    action: file_read
+    match: {}
+    decision: allow
+    reason: Reading files inside the approved workspace.
+
+  - id: allow-npm-test
+    tier: allow
+    action: shell
+    match: {executable: npm, args_prefix: [test]}
+    decision: allow
+    reason: Running the project's test script.
+
+  - id: allow-npm-run-test
+    tier: allow
+    action: shell
+    match: {executable: npm, args_prefix: [run, test]}
+    decision: allow
+    reason: Running the project's test script.
+
+  - id: allow-npm-run-build
+    tier: allow
+    action: shell
+    match: {executable: npm, args_prefix: [run, build]}
+    decision: allow
+    reason: Running the project's build script.
+
+  - id: allow-pytest
+    tier: allow
+    action: shell
+    match: {executable: pytest, args_prefix: []}
+    decision: allow
+    reason: Running the Python test suite.
