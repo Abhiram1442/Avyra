@@ -24,6 +24,24 @@ class FakeResponse:
         return self._body
 
 
+def no_sleep(_seconds):
+    return None
+
+
+def fake_post(response_body):
+    return lambda *args, **kwargs: FakeResponse(response_body)
+
+
+def fake_get_sequence(statuses):
+    remaining = list(statuses)
+
+    def get(*args, **kwargs):
+        status = remaining.pop(0) if len(remaining) > 1 else remaining[0]
+        return FakeResponse({"status": status})
+
+    return get
+
+
 def test_build_event_maps_claude_fields():
     event = build_event(PAYLOAD)
     assert event["agent"] == "claude_code"
@@ -44,37 +62,84 @@ def test_output_uses_pretooluse_shape():
     assert spec["permissionDecisionReason"] == "ok"
 
 
-def test_service_decision_is_passed_through(monkeypatch):
-    monkeypatch.setattr(
-        "backend.agents.claude_code_hook.httpx.post",
-        lambda *args, **kwargs: FakeResponse({"decision": "deny", "reason": "blocked"}),
-    )
-    result = decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN)
+def test_immediate_allow_is_returned_without_waiting(monkeypatch):
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.post",
+                        fake_post({"decision": "allow", "reason": "ok"}))
+    result = decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN, sleep=no_sleep)
+    assert result["decision"] == "allow"
+
+
+def test_immediate_deny_is_returned_without_waiting(monkeypatch):
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.post",
+                        fake_post({"decision": "deny", "reason": "blocked"}))
+    result = decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN, sleep=no_sleep)
     assert result == {"decision": "deny", "reason": "blocked"}
 
 
+def test_dashboard_approval_becomes_allow(monkeypatch):
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.post",
+                        fake_post({"decision": "ask", "reason": "review"}))
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.get",
+                        fake_get_sequence(["pending", "pending", "approved"]))
+    result = decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN,
+                    wait_seconds=60, poll_seconds=2, sleep=no_sleep)
+    assert result["decision"] == "allow"
+
+
+def test_dashboard_rejection_becomes_deny(monkeypatch):
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.post",
+                        fake_post({"decision": "ask", "reason": "review"}))
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.get",
+                        fake_get_sequence(["pending", "rejected"]))
+    result = decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN,
+                    wait_seconds=60, poll_seconds=2, sleep=no_sleep)
+    assert result["decision"] == "deny"
+
+
+def test_no_decision_in_time_falls_back_to_ask(monkeypatch):
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.post",
+                        fake_post({"decision": "ask", "reason": "review"}))
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.get",
+                        fake_get_sequence(["pending"]))
+    result = decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN,
+                    wait_seconds=6, poll_seconds=2, sleep=no_sleep)
+    assert result["decision"] == "ask"
+    assert "in time" in result["reason"]
+
+
 def test_unreachable_service_asks():
-    result = decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN)
+    result = decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN, sleep=no_sleep)
     assert result["decision"] == "ask"
 
 
 def test_invalid_json_asks():
-    assert decide("not json", base_url=UNREACHABLE, token=TOKEN)["decision"] == "ask"
+    assert decide("not json", base_url=UNREACHABLE, token=TOKEN, sleep=no_sleep)["decision"] == "ask"
 
 
 def test_missing_tool_name_asks():
     payload = {k: v for k, v in PAYLOAD.items() if k != "tool_name"}
-    assert decide(json.dumps(payload), base_url=UNREACHABLE, token=TOKEN)["decision"] == "ask"
+    result = decide(json.dumps(payload), base_url=UNREACHABLE, token=TOKEN, sleep=no_sleep)
+    assert result["decision"] == "ask"
 
 
 def test_missing_cwd_asks():
     payload = {k: v for k, v in PAYLOAD.items() if k != "cwd"}
-    assert decide(json.dumps(payload), base_url=UNREACHABLE, token=TOKEN)["decision"] == "ask"
+    result = decide(json.dumps(payload), base_url=UNREACHABLE, token=TOKEN, sleep=no_sleep)
+    assert result["decision"] == "ask"
 
 
 def test_unexpected_decision_value_asks(monkeypatch):
-    monkeypatch.setattr(
-        "backend.agents.claude_code_hook.httpx.post",
-        lambda *args, **kwargs: FakeResponse({"decision": "maybe", "reason": "?"}),
-    )
-    assert decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN)["decision"] == "ask"
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.post",
+                        fake_post({"decision": "maybe", "reason": "?"}))
+    result = decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN, sleep=no_sleep)
+    assert result["decision"] == "ask"
+
+
+def test_waiting_never_produces_allow_without_approval(monkeypatch):
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.post",
+                        fake_post({"decision": "ask", "reason": "review"}))
+    monkeypatch.setattr("backend.agents.claude_code_hook.httpx.get",
+                        fake_get_sequence(["pending"]))
+    result = decide(json.dumps(PAYLOAD), base_url=UNREACHABLE, token=TOKEN,
+                    wait_seconds=10, poll_seconds=2, sleep=no_sleep)
+    assert result["decision"] != "allow"
