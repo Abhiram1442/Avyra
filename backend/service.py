@@ -30,7 +30,8 @@ def main() -> int:
     configure_logging()
     logging.getLogger("avyra").info("Starting AVYRA service on %s:%s", HOST, PORT)
     # log_config=None: pythonw has no console, so uvicorn must not write to stdout.
-    uvicorn.run("backend.main:app", host=HOST, port=PORT, log_config=None)
+    uvicorn.run("backend.main:app", host=HOST, port=PORT, log_config=None,
+                access_log=False)
     return 0
 
 
