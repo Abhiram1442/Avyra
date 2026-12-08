@@ -164,7 +164,7 @@ def create_app(db_path: Path | None = None, token: str | None = None,
                                      actor="user", created_at=now))
         row.status = body.outcome
         row.resolved_at = now
-        log(session, "manual", f"You {body.outcome} this request.", request_id)
+        log(session, "manual", f"You {body.outcome} this request: {row.summary}", request_id)
         session.commit()
         return serialize(row)
 
