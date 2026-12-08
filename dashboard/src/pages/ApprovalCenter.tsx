@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { type Approval as ApprovalItem } from "../lib/api";
 import { api, ApiError, type Approval } from "../lib/api";
 import { formatTime } from "../lib/format";
 
@@ -93,7 +92,7 @@ export default function ApprovalCenter({ token, onUnauthorized }: Props) {
                     <p className="break-all font-mono text-sm text-zinc-100">{item.summary}</p>
                     <p className="text-sm text-zinc-400">{item.decision_reason}</p>
                     <p className="text-xs text-zinc-600">
-                      Rule: {item.policy_id} · policy v{item.policy_version}
+                      Rule: {item.policy_id} Â· policy v{item.policy_version}
                     </p>
                   </div>
                   <div className="flex shrink-0 gap-2">
