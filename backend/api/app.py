@@ -214,6 +214,13 @@ def create_app(db_path: Path | None = None, token: str | None = None,
         set_paused(session, False)
         return {"paused": False}
 
+    dist = PROJECT_ROOT / "dashboard" / "dist"
+    if dist.exists():
+        # Serve the built dashboard from the same address as the API.
+        # API routes are registered above, so they take priority over this mount.
+        from fastapi.staticfiles import StaticFiles
+        app.mount("/", StaticFiles(directory=dist, html=True), name="dashboard")
+
     return app
 
 
