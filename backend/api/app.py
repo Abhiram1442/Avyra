@@ -1,6 +1,6 @@
 """AVYRA local API factory. Definitions only; nothing runs at import time."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -19,6 +19,8 @@ from backend.security.redaction import redact
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POLICY_PATH = PROJECT_ROOT / "config" / "default_policy.yaml"
+# How long a request waits for your decision. Matches the hook's wait limit.
+APPROVAL_WINDOW_SECONDS = 60
 
 ACTION_BY_TOOL = {
     "Bash": "shell",
@@ -129,6 +131,7 @@ def create_app(db_path: Path | None = None, token: str | None = None,
             decision_source=decision.source,
             status={"allow": "auto_allowed", "deny": "auto_denied", "ask": "pending"}[decision.decision],
             created_at=utcnow(),
+            expires_at=utcnow() + timedelta(seconds=APPROVAL_WINDOW_SECONDS) if decision.decision == "ask" else None,
         ))
         session.flush()  # the request row must exist before the log row references it
         log(session, "decision", f"{decision.decision}: {_summarize(request)} ({decision.policy_id})",
@@ -156,10 +159,15 @@ def create_app(db_path: Path | None = None, token: str | None = None,
         row = session.get(ApprovalRequest, request_id)
         if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Request not found.")
+        now = utcnow()
+        if row.status == "pending" and row.expires_at is not None and now > row.expires_at:
+            row.status = "expired"
+            row.resolved_at = now
+            log(session, "system", "Request expired before a decision was made.", request_id)
+            session.commit()
         if row.status != "pending":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                 detail="This request has already been resolved.")
-        now = utcnow()
         session.add(ApprovalDecision(request_id=request_id, outcome=body.outcome,
                                      actor="user", created_at=now))
         row.status = body.outcome
